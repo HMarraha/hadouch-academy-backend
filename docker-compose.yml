@@ -1,0 +1,47 @@
+name: hadouch-academy
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: hadouch_academy_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-hadouch_academy}
+    ports:
+      - "${POSTGRES_PORT:-5435}:5432"
+    volumes:
+      - hadouch_academy_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-hadouch_academy}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev # hot reload; for production: docker build --target prod .
+    container_name: hadouch_academy_api
+    ports:
+      - "${PORT:-3002}:3000"
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-hadouch_academy}?schema=public
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5175}
+      # file watching on Windows/macOS bind mounts (dev only)
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      # source mount for hot reload; node_modules stays inside the container
+      - .:/app
+      - /app/node_modules
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  hadouch_academy_postgres_data:
