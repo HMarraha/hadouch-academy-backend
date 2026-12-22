@@ -1,4 +1,8 @@
-// Learn more about Prisma schema: https://pris.ly/d/prisma-schema
+// Hadouch Academy — relational model.
+// Students register themselves, the director approves them and places them in a course group.
+// Derived labels (courseCode, userName, coursePeriod …) are NOT stored on
+// enrollments / proofs / submissions: they are read through relations, so
+// renaming a course or a user never leaves stale copies behind.
 
 generator client {
   provider = "prisma-client"
@@ -7,4 +11,279 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum UserRole {
+  student
+  professor
+  director
+}
+
+/// pending = self-registered, waiting for the director; disabled = blocked by the director
+enum AccountStatus {
+  pending
+  active
+  disabled
+}
+
+enum FileKind {
+  study_file
+  submission
+}
+
+enum SubmissionStatus {
+  submitted
+  reviewed
+}
+
+model User {
+  id                String        @id
+  username          String        @unique
+  name              String
+  email             String        @unique
+  phone             String?
+  passwordHash      String
+  role              UserRole
+  status            AccountStatus @default(active)
+  matriculationId   String
+  /// course the student asked for when registering (a wish only: the director decides)
+  requestedCourseId String?
+  requestedCourse   Course?       @relation("RequestedCourse", fields: [requestedCourseId], references: [id], onDelete: SetNull)
+  registrationNote  String?
+  approvedAt        DateTime?
+  approvedBy        String?
+  createdAt         DateTime      @default(now())
+
+  teachingGroups  CourseGroup[]
+  enrollments     Enrollment[]
+  submissions     LabSubmission[]
+  personalEvents  CalendarEvent[]
+  uploadedFiles   UploadedFile[]
+
+  @@index([status])
+}
+
+model Course {
+  id              String   @id
+  code            String   @unique
+  title           String
+  subtitle        String
+  /// 'Languages' | 'Technology' | 'Business'
+  category        String
+  /// free text, e.g. 'A1 → B2'
+  level           String
+  /// tuition in centimes (MAD) per billing unit
+  priceCents      Int
+  /// 'month' | 'level' | 'course'
+  billingUnit     String   @default("month")
+  /// e.g. '4 levels · about 3 months per level'
+  durationLabel   String
+  hoursPerWeek    Int
+  imageUrl        String?
+  overview        String
+  outcomes        String[]
+  /// hidden from the public catalog when false
+  published       Boolean  @default(true)
+  /// higher first in the catalog
+  sortOrder       Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  groups          CourseGroup[]
+  modules         CourseModule[]
+  enrollments     Enrollment[]
+  submissions     LabSubmission[]
+  calendarEvents  CalendarEvent[]
+  forumThreads    ForumThread[]
+  files           UploadedFile[]
+  requestedBy     User[]   @relation("RequestedCourse")
+}
+
+/// A class of one course: its own professor, timetable, room and capacity.
+model CourseGroup {
+  id          String       @id
+  courseId    String
+  course      Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  name        String
+  professorId String?
+  professor   User?        @relation(fields: [professorId], references: [id], onDelete: SetNull)
+  /// e.g. 'Mon & Wed · 18:00 – 20:00'
+  schedule    String
+  room        String
+  capacity    Int
+  /// YYYY-MM-DD
+  startDate   String?
+  createdAt   DateTime     @default(now())
+
+  enrollments Enrollment[]
+
+  @@unique([courseId, name])
+  @@index([professorId])
+}
+
+model CourseModule {
+  id          String   @id
+  courseId    String
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  week        Int
+  title       String
+  description String
+  position    Int
+  lessons     Lesson[]
+
+  @@index([courseId])
+}
+
+model Lesson {
+  id                    String          @id
+  moduleId              String
+  module                CourseModule    @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title                 String
+  durationMinutes       Int
+  /// 'Lecture' | 'Lab' | 'Reading' | 'Assignment'
+  type                  String
+  summary               String
+  resourceCode          String
+  fileId                String?         @unique
+  file                  UploadedFile?   @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  uploadedBy            String?
+  uploadedAt            DateTime?
+  requiresPdfSubmission Boolean         @default(false)
+  /// local wall-clock 'YYYY-MM-DDTHH:mm', as entered by faculty
+  deadlineAt            String?
+  exercisePrompt        String?
+  position              Int
+  submissions           LabSubmission[]
+
+  @@index([moduleId])
+}
+
+model UploadedFile {
+  id           String   @id
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  /// file name inside UPLOADS_DIR
+  storageKey   String   @unique
+  courseId     String
+  course       Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  ownerId      String?
+  owner        User?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  kind         FileKind
+  createdAt    DateTime @default(now())
+
+  lesson       Lesson?
+  submission   LabSubmission?
+}
+
+model Enrollment {
+  id                 String       @id
+  userId             String
+  user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId           String
+  course             Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  groupId            String
+  group              CourseGroup  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  enrolledAt         DateTime     @default(now())
+  enrolledBy         String?
+  completedLessonIds String[]
+
+  /// one group per course for each student
+  @@unique([userId, courseId])
+  @@index([courseId])
+  @@index([groupId])
+}
+
+model LabSubmission {
+  id          String           @id
+  courseId    String
+  course      Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessonId    String
+  lesson      Lesson           @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     User             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  fileId      String           @unique
+  file        UploadedFile     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  submittedAt DateTime         @default(now())
+  status      SubmissionStatus @default(submitted)
+  feedback    String?
+
+  @@unique([studentId, lessonId])
+  @@index([courseId])
+}
+
+model CalendarEvent {
+  id          String   @id
+  title       String
+  courseId    String?
+  course      Course?  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  /// label used when the event is not linked to a course ('ACADEMY', 'STUDY')
+  courseLabel String?
+  /// YYYY-MM-DD
+  date        String
+  /// HH:mm
+  startTime   String
+  endTime     String
+  location    String
+  /// 'Lecture' | 'Seminar / Lab' | 'Exam / Deadline' | 'Office Hours' | 'Personal Study'
+  type        String
+  lecturer    String
+  description String
+  /// null = official academy event; set = private event of that user
+  ownerUserId String?
+  owner       User?    @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+
+  @@index([courseId])
+  @@index([ownerUserId])
+}
+
+model ForumThread {
+  id          String       @id
+  courseId    String?
+  course      Course?      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  /// 'Question' | 'Study Group' | 'Resource' | 'Announcement'
+  category    String
+  title       String
+  body        String
+  /// author fields are denormalised on purpose: seeded threads come from
+  /// faculty personas that have no login account
+  authorId    String
+  authorName  String
+  /// 'Student' | 'Lecturer'
+  authorRole  String
+  upvotedBy   String[]
+  /// votes imported with seed content that have no voter id; upvotes = baseUpvotes + upvotedBy.length
+  baseUpvotes Int          @default(0)
+  pinned      Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  replies     ForumReply[]
+
+  @@index([courseId])
+}
+
+model ForumReply {
+  id         String      @id
+  threadId   String
+  thread     ForumThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  authorId   String
+  authorName String
+  authorRole String
+  body       String
+  endorsed   Boolean     @default(false)
+  createdAt  DateTime    @default(now())
+
+  @@index([threadId])
+}
+
+model ContactInquiry {
+  id         String    @id
+  name       String
+  email      String
+  phone      String
+  subject    String
+  message    String
+  createdAt  DateTime  @default(now())
+  /// added on top of the prototype: the director can mark inquiries as handled
+  resolvedAt DateTime?
+  resolvedBy String?
 }
