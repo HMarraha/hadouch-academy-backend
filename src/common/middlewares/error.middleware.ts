@@ -16,6 +16,16 @@ export const errorMiddleware: ErrorRequestHandler = (
     return;
   }
 
+  // body-parser errors (malformed JSON / upload too large)
+  if (err?.type === "entity.parse.failed") {
+    sendError(res, 400, "Malformed JSON request body.");
+    return;
+  }
+  if (err?.type === "entity.too.large") {
+    sendError(res, 413, "Request is too large. Files must be under 8 MB.");
+    return;
+  }
+
   // Prisma known request errors
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === "P2002") {
@@ -26,11 +36,15 @@ export const errorMiddleware: ErrorRequestHandler = (
       sendError(res, 404, "Record not found");
       return;
     }
+    if (err.code === "P2003") {
+      sendError(res, 409, "This record is linked to data that no longer exists.");
+      return;
+    }
   }
 
   // Operational / known app errors
   if (err instanceof AppError) {
-    const message = err.status < 500 ? err.message : "Internal Server Error";
+    const message = err.status < 500 || err.status === 502 ? err.message : "Internal Server Error";
     if (err.status >= 500 && process.env.NODE_ENV === "development") {
       console.error("Unhandled AppError:", err);
     }
@@ -38,10 +52,8 @@ export const errorMiddleware: ErrorRequestHandler = (
     return;
   }
 
-  // Unknown errors — log in dev only
-  if (process.env.NODE_ENV === "development") {
-    console.error("Unhandled error:", err);
-  }
+  // Unknown errors — always log (production logs need them too), never leak details to the client
+  console.error("Unhandled error:", err);
 
   sendError(res, 500, "Internal Server Error");
 };

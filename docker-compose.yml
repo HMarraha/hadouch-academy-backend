@@ -32,12 +32,22 @@ services:
       PORT: 3000
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-hadouch_academy}?schema=public
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5175}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@hadouch-academy.ma}
+      ADMIN_NAME: ${ADMIN_NAME:-Hadouch Academy Administration}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      UPLOADS_DIR: /app/uploads
+      TZ: ${TZ:-Africa/Casablanca}
       # file watching on Windows/macOS bind mounts (dev only)
       CHOKIDAR_USEPOLLING: "true"
     volumes:
       # source mount for hot reload; node_modules stays inside the container
       - .:/app
       - /app/node_modules
+      # uploaded files survive container rebuilds
+      - hadouch_academy_uploads:/app/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -45,3 +55,4 @@ services:
 
 volumes:
   hadouch_academy_postgres_data:
+  hadouch_academy_uploads:
